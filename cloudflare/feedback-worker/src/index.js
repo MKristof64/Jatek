@@ -64,8 +64,24 @@ function isAllowedOrigin(origin) {
   return !origin || allowedOriginPatterns.some((pattern) => pattern.test(origin));
 }
 
+function isAppCatalogRequest(request) {
+  const method = request.method === 'OPTIONS'
+    ? request.headers.get('Access-Control-Request-Method')
+    : request.method;
+  return request.headers.get('Origin') === 'https://localhost' &&
+    method === 'GET' && new URL(request.url).pathname === '/api/cards';
+}
+
 function corsHeaders(request) {
   const origin = request.headers.get('Origin');
+  if (isAppCatalogRequest(request)) {
+    return {
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Allow-Methods': 'GET',
+      'Access-Control-Allow-Headers': 'Content-Type',
+      Vary: 'Origin',
+    };
+  }
   const headers = {
     'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, X-Admin-Token',
@@ -1136,7 +1152,7 @@ export default {
   async fetch(request, env) {
     if (request.method === 'OPTIONS') {
       const origin = request.headers.get('Origin');
-      if (origin && !isAllowedOrigin(origin)) {
+      if (origin && !isAllowedOrigin(origin) && !isAppCatalogRequest(request)) {
         return new Response(null, { status: 403, headers: securityHeaders });
       }
 

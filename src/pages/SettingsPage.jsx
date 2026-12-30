@@ -9,11 +9,27 @@ export default function SettingsPage({
   settings,
   onToggle,
   onLandscapeRatioChange,
+  onRefreshCatalog,
   onClearData,
   onChooseGame,
   onBack,
 }) {
   const [notice, setNotice] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+  const [catalogNotice, setCatalogNotice] = useState('');
+
+  const refreshCards = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    setCatalogNotice('');
+    const result = await onRefreshCatalog();
+    setCatalogNotice(!result.ok
+      ? 'Nem sikerült frissíteni. A meglévő paklikkal játszhatsz tovább.'
+      : result.cached
+        ? 'A paklik naprakészek és offline is elérhetők.'
+        : 'A paklik frissültek, de a telefonon nem sikerült menteni őket.');
+    setRefreshing(false);
+  };
 
   const updateSetting = (key, value, label) => {
     onToggle(key, value);
@@ -77,6 +93,21 @@ export default function SettingsPage({
             value={settings.landscapeRatio}
             onChange={(ratio) => void updateLandscapeRatio(ratio)}
           />
+
+          <div>
+            <PrimaryButton
+              variant="secondary"
+              icon={RefreshCw}
+              onClick={refreshCards}
+              disabled={refreshing}
+              aria-busy={refreshing}
+            >
+              {refreshing ? 'Paklik frissítése…' : 'Paklik frissítése'}
+            </PrimaryButton>
+            <p role="status" className="text-center text-sm font-bold text-amber-100 empty:hidden mt-2">
+              {catalogNotice}
+            </p>
+          </div>
 
           <div className="rounded-3xl border border-rose-200/18 bg-rose-400/10 p-4">
             <p className="text-base font-black text-rose-50">Adatok törlése</p>

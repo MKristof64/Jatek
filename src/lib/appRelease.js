@@ -3,9 +3,6 @@ export const latestReleaseApiUrl =
 
 export const releaseApkName = 'Az-ivos-jatek.apk';
 
-const releaseDownloadPath =
-  /^\/MKristof64\/Jatek\/releases\/download\/[^/]+\/Az-ivos-jatek\.apk$/;
-const releasePagePath = /^\/MKristof64\/Jatek\/releases\/tag\/v?\d+\.\d+\.\d+$/;
 const sha256Pattern = /^(?:sha256:)?([a-f0-9]{64})$/i;
 
 function parseVersion(version) {
@@ -34,39 +31,20 @@ export function compareAppVersions(left, right) {
   return 0;
 }
 
-function validateDownloadUrl(value) {
+function validateReleaseUrl(value, expectedPath) {
   const url = new URL(value);
 
   if (
     url.protocol !== 'https:' ||
     url.hostname !== 'github.com' ||
-    !releaseDownloadPath.test(url.pathname) ||
+    url.pathname !== expectedPath ||
     url.username ||
     url.password ||
     url.port ||
     url.search ||
     url.hash
   ) {
-    throw new Error('A kiadás letöltési címe nem megbízható.');
-  }
-
-  return url.href;
-}
-
-function validateReleaseUrl(value) {
-  const url = new URL(value);
-
-  if (
-    url.protocol !== 'https:' ||
-    url.hostname !== 'github.com' ||
-    !releasePagePath.test(url.pathname) ||
-    url.username ||
-    url.password ||
-    url.port ||
-    url.search ||
-    url.hash
-  ) {
-    throw new Error('A kiadási oldal címe nem megbízható.');
+    throw new Error('A frissítés címe nem egyezik a kiadással.');
   }
 
   return url.href;
@@ -75,7 +53,9 @@ function validateReleaseUrl(value) {
 export function parseLatestAppRelease(payload, currentVersion) {
   if (!payload || payload.draft || payload.prerelease) return null;
 
-  const version = String(payload.tag_name ?? '').replace(/^v/i, '');
+  const tag = String(payload.tag_name ?? '');
+  if (!/^v?\d+\.\d+\.\d+$/.test(tag)) throw new Error('Érvénytelen kiadási azonosító.');
+  const version = tag.replace(/^v/, '');
   if (compareAppVersions(version, currentVersion) <= 0) return null;
 
   const asset = Array.isArray(payload.assets)
@@ -89,24 +69,28 @@ export function parseLatestAppRelease(payload, currentVersion) {
 
   return {
     version,
-    url: validateDownloadUrl(asset.browser_download_url),
+    url: validateReleaseUrl(asset.browser_download_url, `/MKristof64/Jatek/releases/download/${tag}/${releaseApkName}`),
     sha256: digestMatch[1].toLowerCase(),
     size: Number.isFinite(asset.size) ? asset.size : 0,
-    releaseUrl: validateReleaseUrl(payload.html_url),
+    releaseUrl: validateReleaseUrl(payload.html_url, `/MKristof64/Jatek/releases/tag/${tag}`),
   };
 }
 
-export async function fetchLatestAppRelease(currentVersion, { fetchImpl = fetch } = {}) {
-  const response = await fetchImpl(latestReleaseApiUrl, {
-    cache: 'no-store',
-    headers: {
-      Accept: 'application/vnd.github+json',
-    },
-  });
-
-  if (!response.ok) {
-    throw new Error(`A frissítési adatok nem érhetők el (${response.status}).`);
+export async function fetchLatestAppRelease(currentVersion, { fetchImpl = fetch, timeout = 10000 } = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  try {
+    const response = await fetchImpl(latestReleaseApiUrl, {
+      cache: 'no-store',
+      redirect: 'error',
+      signal: controller.signal,
+      headers: { Accept: 'application/vnd.github+json' },
+    });
+    if (!response.ok) {
+      throw new Error(`A frissítési adatok nem érhetők el (${response.status}).`);
+    }
+    return parseLatestAppRelease(await response.json(), currentVersion);
+  } finally {
+    clearTimeout(timer);
   }
-
-  return parseLatestAppRelease(await response.json(), currentVersion);
 }

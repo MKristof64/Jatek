@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { Settings } from 'lucide-react';
@@ -25,7 +25,7 @@ import {
   toggleLandscapeRatio,
 } from './data/displayRatios.js';
 import { getModeById } from './data/modes.js';
-import { fetchRemoteCards } from './lib/feedback.js';
+import { fetchRemoteCards, normalizeCatalog } from './lib/feedback.js';
 import {
   SAVED_GAMES_STORAGE_KEY,
   createSavedGameId,
@@ -65,6 +65,7 @@ const storageKeys = {
   room: 'enmegsosem.room',
   currentRoomPlayerId: 'enmegsosem.currentRoomPlayerId',
   savedGames: SAVED_GAMES_STORAGE_KEY,
+  catalog: 'enmegsosem.catalog.v1',
 };
 
 const legacyStorageKeys = {
@@ -184,8 +185,10 @@ function saveJson(key, value) {
     if (localStorage.getItem(key) !== serialized) {
       localStorage.setItem(key, serialized);
     }
+    return true;
   } catch {
     // Storage can be disabled or full; the in-memory game state should still work.
+    return false;
   }
 }
 
@@ -552,8 +555,12 @@ export default function App() {
   const [selectedMode, setSelectedMode] = useState(loadSelectedMode);
   const [game, setGame] = useState(initialGame);
   const [savedGames, setSavedGames] = useState(loadSavedGames);
+  const [saveFailed, setSaveFailed] = useState(false);
   const [activeSavedGameId, setActiveSavedGameId] = useState(null);
-  const [remoteCards, setRemoteCards] = useState([]);
+  const [remoteCards, setRemoteCards] = useState(() =>
+    normalizeCatalog(loadJson(storageKeys.catalog, [])),
+  );
+  const catalogRequest = useRef(null);
   const [room, setRoom] = useState(null);
   const [currentRoomPlayerId, setCurrentRoomPlayerId] = useState(null);
   const [onlineStatus, setOnlineStatus] = useState(defaultOnlineStatus);
@@ -569,7 +576,7 @@ export default function App() {
   const latestStateRef = useRef(null);
   const advanceGameRef = useRef(null);
   const toggleTimerRef = useRef(null);
-  const localPlayersRef = useRef(loadPlayers());
+  const localPlayersRef = useRef(players);
   const savedGamesRef = useRef(savedGames);
   const activeSavedGameIdRef = useRef(activeSavedGameId);
   const persistCurrentGameRef = useRef(null);
@@ -724,37 +731,36 @@ export default function App() {
     activeSavedGameIdRef.current = activeSavedGameId;
   }, [activeSavedGameId]);
 
-  useEffect(() => {
-    let ignore = false;
-    let loading = false;
-
-    const loadRemoteCards = async () => {
-      if (ignore || loading || document.visibilityState === 'hidden') return;
-
-      loading = true;
-      const result = await fetchRemoteCards();
-      loading = false;
-
-      if (!ignore && result.ok) {
-        setRemoteCards(result.cards);
-      }
-    };
-
-    void loadRemoteCards();
-    const intervalId = window.setInterval(loadRemoteCards, 300000);
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        void loadRemoteCards();
-      }
-    };
-
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    return () => {
-      ignore = true;
-      window.clearInterval(intervalId);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-    };
+  const refreshCatalog = useCallback(() => {
+    if (catalogRequest.current) return catalogRequest.current;
+    const request = fetchRemoteCards().then((result) => {
+      if (catalogRequest.current !== request) return { ok: false };
+      catalogRequest.current = null;
+      if (!result.ok) return result;
+      const cached = saveJson(storageKeys.catalog, result.cards);
+      setRemoteCards(result.cards);
+      return { ok: true, cached };
+    });
+    catalogRequest.current = request;
+    return request;
   }, []);
+
+  useEffect(() => {
+    const loadRemoteCards = () => {
+      if (document.visibilityState !== 'hidden') void refreshCatalog();
+    };
+
+    loadRemoteCards();
+    const intervalId = window.setInterval(loadRemoteCards, 300000);
+    document.addEventListener('visibilitychange', loadRemoteCards);
+    window.addEventListener('online', loadRemoteCards);
+    return () => {
+      catalogRequest.current = null;
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', loadRemoteCards);
+      window.removeEventListener('online', loadRemoteCards);
+    };
+  }, [refreshCatalog]);
 
   useEffect(() => {
     latestStateRef.current = {
@@ -906,16 +912,7 @@ export default function App() {
 
   const cardPool = useMemo(() => {
     const sourceModes = getCardSourceModes(selectedMode);
-    const filteredCards = cards.filter((card) => {
-      const modeMatches = sourceModes.includes(card.mode);
-      const kindMatches =
-        card.kind === 'duel'
-          ? settings.includeDuelCards
-          : card.kind === 'roundtable'
-            ? settings.includeRoundtableCards
-            : true;
-      return modeMatches && kindMatches;
-    });
+    const filteredCards = cards.filter((card) => sourceModes.includes(card.mode));
 
     const mergedCards = mergeLocalAndRemoteCards(filteredCards, remoteCards, selectedMode);
 
@@ -957,7 +954,8 @@ export default function App() {
   };
 
   const commitSavedGames = (nextSavedGames) => {
-    const result = storeSavedGames(nextSavedGames);
+    const result = storeSavedGames(nextSavedGames, undefined, storageKeys.catalog);
+    setSaveFailed(!result.ok);
     savedGamesRef.current = result.games;
     setSavedGames(result.games);
     return result.ok;
@@ -1024,27 +1022,12 @@ export default function App() {
     };
   }, []);
 
-  const createSharedState = (overrides = {}) => {
-    const nextState = {
-      room,
-      players,
-      selectedMode,
-      game,
-      ...overrides,
-    };
-
-    return {
-      ...nextState,
-      game: getLiveGameState(nextState.game),
-    };
-  };
-
-  const broadcastSharedState = (overrides = {}) => {
+  const broadcastSharedState = () => {
     if (!isRoomHost) return;
 
     const message = {
       type: onlineMessageTypes.state,
-      state: createSharedState(overrides),
+      state: { room, players, selectedMode, game: getLiveGameState(game) },
     };
 
     hostConnectionsRef.current.forEach((connection, playerId) => {
@@ -1083,7 +1066,8 @@ export default function App() {
   const applySharedState = (sharedState, nextCurrentPlayerId = currentRoomPlayerId) => {
     const nextRoom = sanitizeRoom(sharedState?.room);
     const nextPlayers = sanitizePlayers(sharedState?.players, limits.roomParticipants);
-    if (!nextRoom || nextPlayers.length === 0) return;
+    if (!nextRoom || !nextPlayers.some((p) => p.id === nextRoom.hostPlayerId) ||
+        (nextCurrentPlayerId && !nextPlayers.some((p) => p.id === nextCurrentPlayerId))) return false;
 
     setRoom(nextRoom);
     setPlayers(nextPlayers);
@@ -1092,6 +1076,7 @@ export default function App() {
     if (nextCurrentPlayerId) {
       setCurrentRoomPlayerId(nextCurrentPlayerId);
     }
+    return true;
   };
 
   const removeParticipantById = (playerId) => {
@@ -1109,12 +1094,12 @@ export default function App() {
     setPage(pages.home);
   };
 
-  const handleGuestMessage = (message) => {
+  const handleGuestMessage = (message, playerId, roomCode) => {
     if (!message || typeof message !== 'object') return;
 
     if (message.type === onlineMessageTypes.state) {
-      applySharedState(message.state);
-      if (message.state?.game?.card) {
+      if (message.state?.room?.code === roomCode && applySharedState(message.state, playerId) &&
+          message.state?.game?.card) {
         setPage(pages.game);
       }
       return;
@@ -1140,11 +1125,13 @@ export default function App() {
     }
   };
 
-  const attachGuestConnection = (connection) => {
+  const attachGuestConnection = (connection, playerId, roomCode) => {
     guestConnectionRef.current = connection;
     const active = () => guestConnectionRef.current === connection && peerModeRef.current === 'guest';
     connection.on('data', (message) => {
-      if (active()) handleGuestMessage(message);
+      if (active() && connection.partyrushPlayerId === playerId) {
+        handleGuestMessage(message, playerId, roomCode);
+      }
     });
     connection.on('close', () => {
       if (active()) {
@@ -1180,6 +1167,8 @@ export default function App() {
 
     hostConnectionsRef.current.set(player.id, connection);
     connection.partyrushPlayerId = player.id;
+    // Two joins can arrive before React commits the updated roster.
+    latestStateRef.current = { ...current, room: nextRoom, players: nextPlayers };
     setPlayers(nextPlayers);
     setRoom(nextRoom);
     sendPeerMessage(connection, {
@@ -1192,12 +1181,6 @@ export default function App() {
         game: getLiveGameState(current.game),
       },
     });
-    window.setTimeout(() => {
-      broadcastSharedState({
-        room: nextRoom,
-        players: nextPlayers,
-      });
-    }, 0);
   };
 
   const handleHostConnection = (connection) => {
@@ -1206,7 +1189,7 @@ export default function App() {
     const removeDisconnectedParticipant = () => {
       if (!active()) return;
       const participantId = connection.partyrushPlayerId;
-      if (!participantId) return;
+      if (!participantId || hostConnectionsRef.current.get(participantId) !== connection) return;
 
       hostConnectionsRef.current.delete(participantId);
       removeParticipantById(participantId);
@@ -1278,6 +1261,8 @@ export default function App() {
 
       if (message.type === onlineMessageTypes.control) {
         const participantId = connection.partyrushPlayerId;
+        if (!participantId || hostConnectionsRef.current.get(participantId) !== connection ||
+            !latestStateRef.current?.game?.card) return;
         const role = latestStateRef.current?.room?.rolesByPlayerId?.[participantId];
         if (role === roomRoles.narrator) {
           if (message.action === 'next') {
@@ -1292,11 +1277,8 @@ export default function App() {
       }
 
       if (message.type === onlineMessageTypes.leave) {
-        const participantId = connection.partyrushPlayerId;
-        if (participantId) {
-          hostConnectionsRef.current.delete(participantId);
-          removeParticipantById(participantId);
-        }
+        removeDisconnectedParticipant();
+        connection.close();
       }
     });
 
@@ -1511,7 +1493,7 @@ export default function App() {
           },
         });
 
-        attachGuestConnection(connection);
+        attachGuestConnection(connection, playerId, safeCode);
 
         connection.on('open', () => {
           sendPeerMessage(connection, {
@@ -1533,9 +1515,13 @@ export default function App() {
         });
 
         connection.on('data', (message) => {
-          if (guestConnectionRef.current !== connection || peerModeRef.current !== 'guest') return;
+          if (settled || guestConnectionRef.current !== connection || peerModeRef.current !== 'guest') return;
           if (message?.type === onlineMessageTypes.joinAccepted) {
-            applySharedState(message.state, message.playerId ?? playerId);
+            if (message.state?.room?.code !== safeCode || !applySharedState(message.state, playerId)) {
+              finish('A szoba adatai érvénytelenek.');
+              return;
+            }
+            connection.partyrushPlayerId = playerId;
             setOnlineStatus({
               mode: 'guest',
               state: 'ready',
@@ -1547,7 +1533,7 @@ export default function App() {
           }
 
           if (message?.type === onlineMessageTypes.joinRejected) {
-            finish(message.message ?? 'A csatlakozás elutasítva.');
+            finish(sanitizeText(message.message, 120) || 'A csatlakozás elutasítva.');
           }
         });
       });
@@ -1802,6 +1788,8 @@ export default function App() {
 
   const clearData = () => {
     setPendingConfirmation(null);
+    catalogRequest.current = null;
+    setRemoteCards([]);
     Object.values(storageKeys).forEach((key) => removeStoredKey(key));
     try {
       Object.keys(sessionStorage).filter((key) => key.startsWith('partyrush.darkroom.')).forEach((key) => sessionStorage.removeItem(key));
@@ -1815,6 +1803,7 @@ export default function App() {
     localPlayersRef.current = [];
     savedGamesRef.current = [];
     setSavedGames([]);
+    setSaveFailed(false);
     setCurrentSavedGameId(null);
     setSavedGamePendingDeleteId(null);
     removeStoredKey(legacyStorageKeys.customCards);
@@ -2196,6 +2185,7 @@ export default function App() {
       {page === pages.home ? (
         <HomePage
           playersCount={players.length}
+          saveFailed={saveFailed}
           savedGamesCount={savedGames.length}
           onStart={goToStartFlow}
           onPlayers={() => setPage(pages.players)}
@@ -2273,6 +2263,7 @@ export default function App() {
       {page === pages.settings ? (
         <SettingsPage
           settings={settings}
+          onRefreshCatalog={refreshCatalog}
           onToggle={toggleSetting}
           onLandscapeRatioChange={changeLandscapeRatio}
           onClearData={() => setPendingConfirmation('clear-data')}

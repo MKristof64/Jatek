@@ -3,7 +3,7 @@ import { CARD_TEXT_LIMIT, CARD_ID_LIMIT, CARD_DURATION_LIMIT } from '../data/car
 const defaultFeedbackApiUrl = 'https://jatek.kristof-madarasz159.workers.dev';
 
 const feedbackConfig = {
-  apiUrl: String(import.meta.env.VITE_FEEDBACK_API_URL ?? defaultFeedbackApiUrl).replace(/\/+$/, ''),
+  apiUrl: String(import.meta.env?.VITE_FEEDBACK_API_URL ?? defaultFeedbackApiUrl).replace(/\/+$/, ''),
 };
 
 function isValidFeedbackUrl(value) {
@@ -48,13 +48,32 @@ function normalizeRemoteCard(row) {
   };
 }
 
+// A mode=all snapshot replaces both decks. Never overwrite a good cache with a partial response.
+export function normalizeCatalog(rows) {
+  if (!Array.isArray(rows) || !rows.length) return [];
+  const ids = new Set();
+  const modes = new Set();
+  const cards = [];
+  for (const row of rows) {
+    if (typeof row?.id !== 'string' || typeof row.text !== 'string' ||
+        !['classic', 'bold', 'hardcore', 'university'].includes(row.mode) ||
+        !['never', 'duel', 'roundtable'].includes(row.kind)) return [];
+    const card = normalizeRemoteCard(row);
+    if (!card.id || !card.text || ids.has(card.id)) return [];
+    ids.add(card.id);
+    modes.add(card.mode);
+    cards.push(card);
+  }
+  return modes.has('bold') && modes.has('hardcore') ? cards : [];
+}
+
 export async function fetchRemoteCards() {
   if (!isFeedbackConfigured()) {
     return { ok: false, reason: 'not-configured', cards: [] };
   }
 
   const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), 8000);
+  const timeoutId = setTimeout(() => controller.abort(), 8000);
 
   try {
     const response = await fetch(`${feedbackConfig.apiUrl}/api/cards?mode=all&_=${Date.now()}`, {
@@ -67,10 +86,8 @@ export async function fetchRemoteCards() {
     }
 
     const data = await response.json();
-    const sourceCards = Array.isArray(data?.cards) ? data.cards : [];
-    const cards = sourceCards
-      .map(normalizeRemoteCard)
-      .filter((card) => card.id && card.mode && card.text);
+    const cards = normalizeCatalog(data?.cards);
+    if (!cards.length) return { ok: false, reason: 'invalid-catalog', cards: [] };
 
     return { ok: true, cards, updatedAt: data?.updatedAt ?? data?.updated_at ?? null };
   } catch (error) {
@@ -80,6 +97,6 @@ export async function fetchRemoteCards() {
       cards: [],
     };
   } finally {
-    window.clearTimeout(timeoutId);
+    clearTimeout(timeoutId);
   }
 }

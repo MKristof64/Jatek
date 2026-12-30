@@ -213,20 +213,30 @@ export function sanitizeSavedGames(value, now = Date.now()) {
     .slice(0, MAX_SAVED_GAMES);
 }
 
-export function loadSavedGames(storage = globalThis.localStorage) {
+export function loadSavedGames(storage) {
   try {
-    const serialized = storage?.getItem(SAVED_GAMES_STORAGE_KEY);
+    const serialized = (storage ?? globalThis.localStorage).getItem(SAVED_GAMES_STORAGE_KEY);
     return serialized ? sanitizeSavedGames(JSON.parse(serialized)) : [];
   } catch {
     return [];
   }
 }
 
-export function storeSavedGames(games, storage = globalThis.localStorage) {
+export function storeSavedGames(games, storage, cacheKey) {
   const sanitizedGames = sanitizeSavedGames(games);
 
   try {
-    storage?.setItem(SAVED_GAMES_STORAGE_KEY, JSON.stringify(sanitizedGames));
+    const target = storage ?? globalThis.localStorage;
+    const serialized = JSON.stringify(sanitizedGames);
+    try {
+      target.setItem(SAVED_GAMES_STORAGE_KEY, serialized);
+    } catch (error) {
+      if (error?.name !== 'QuotaExceededError' || !cacheKey ||
+          cacheKey === SAVED_GAMES_STORAGE_KEY || !target.getItem(cacheKey)) throw error;
+      // Only the downloaded catalog is replaceable. Never evict another game.
+      target.removeItem(cacheKey);
+      target.setItem(SAVED_GAMES_STORAGE_KEY, serialized);
+    }
     return { games: sanitizedGames, ok: true };
   } catch {
     return { games: sanitizedGames, ok: false };

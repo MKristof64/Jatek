@@ -91,7 +91,7 @@ public class AppUpdaterPlugin extends Plugin {
         String expectedVersion = call.getString("version");
 
         if (
-            !isTrustedInitialUrl(downloadUrl) ||
+            !isTrustedInitialUrl(downloadUrl, expectedVersion) ||
             expectedSha256 == null ||
             !SHA_256_PATTERN.matcher(expectedSha256).matches() ||
             expectedVersion == null ||
@@ -551,13 +551,16 @@ public class AppUpdaterPlugin extends Plugin {
         getBridge().executeOnMainThread(() -> call.reject(message, code, error));
     }
 
-    private boolean isTrustedInitialUrl(String value) {
+    static boolean isTrustedInitialUrl(String value, String expectedVersion) {
         try {
             URL url = new URL(value);
+            String path = url.getPath();
             return (
                 isHttps(url) &&
                 "github.com".equalsIgnoreCase(url.getHost()) &&
-                APK_DOWNLOAD_PATH.matcher(url.getPath()).matches() &&
+                APK_DOWNLOAD_PATH.matcher(path).matches() &&
+                (path.endsWith("/v" + expectedVersion + "/" + APK_NAME) ||
+                    path.endsWith("/" + expectedVersion + "/" + APK_NAME)) &&
                 url.getUserInfo() == null &&
                 (url.getPort() == -1 || url.getPort() == 443) &&
                 url.getQuery() == null &&
@@ -568,20 +571,19 @@ public class AppUpdaterPlugin extends Plugin {
         }
     }
 
-    private boolean isTrustedRedirectUrl(URL url) {
+    static boolean isTrustedRedirectUrl(URL url) {
         if (
             !isHttps(url) ||
             url.getUserInfo() != null ||
+            url.getRef() != null ||
             (url.getPort() != -1 && url.getPort() != 443)
         ) {
             return false;
         }
-        String host = url.getHost().toLowerCase(Locale.ROOT);
-        return host.equals("release-assets.githubusercontent.com") ||
-            host.endsWith(".githubusercontent.com");
+        return "release-assets.githubusercontent.com".equalsIgnoreCase(url.getHost());
     }
 
-    private boolean isHttps(URL url) {
+    private static boolean isHttps(URL url) {
         return url != null && "https".equalsIgnoreCase(url.getProtocol());
     }
 

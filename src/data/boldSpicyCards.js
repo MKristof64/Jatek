@@ -2369,6 +2369,38 @@ export const boldSpicyCards = [
     "safe": true
   },
   {
+    "id": "bold-pikans-v2-never-297",
+    "mode": "bold",
+    "kind": "never",
+    "title": "Én még sosem...",
+    "text": "lettem féltékeny arra, akit én kosaraztam ki",
+    "safe": true
+  },
+  {
+    "id": "bold-pikans-v2-never-298",
+    "mode": "bold",
+    "kind": "never",
+    "title": "Én még sosem...",
+    "text": "smároltam olyannal, akit jelmez nélkül másnap nem ismertem fel",
+    "safe": true
+  },
+  {
+    "id": "bold-pikans-v2-never-299",
+    "mode": "bold",
+    "kind": "never",
+    "title": "Én még sosem...",
+    "text": "aludtam a saját kanapémon, mert a haverom épp az ágyamban dugott",
+    "safe": true
+  },
+  {
+    "id": "bold-pikans-v2-never-300",
+    "mode": "bold",
+    "kind": "never",
+    "title": "Én még sosem...",
+    "text": "kaptam egy egyéjszakás kalandtól másnap LinkedIn-meghívót",
+    "safe": true
+  },
+  {
     "id": "bold-pikans-v2-duel-001",
     "mode": "bold",
     "kind": "duel",

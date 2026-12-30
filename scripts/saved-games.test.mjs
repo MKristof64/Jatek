@@ -150,6 +150,41 @@ test('full storage reports a failed save without throwing away in-memory progres
   assert.equal(result.games[0].game.card.id, 'card-1');
 });
 
+test('a blocked storage getter keeps the in-memory game available', () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  try {
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      get() { throw new DOMException('Storage blocked', 'SecurityError'); },
+    });
+    const snapshot = createSavedGameSnapshot({ ...snapshotOptions, game: makeGame(), now: 1_000 });
+    assert.deepEqual(loadSavedGames(), []);
+    const result = storeSavedGames([snapshot]);
+    assert.equal(result.ok, false);
+    assert.equal(result.games[0].id, snapshot.id);
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original);
+    else delete globalThis.localStorage;
+  }
+});
+
+test('saved games take priority over a replaceable catalog at the storage limit', () => {
+  const values = new Map([['catalog', 'offline cards'], ['players', 'unchanged']]);
+  const storage = {
+    getItem: (key) => values.get(key),
+    removeItem: (key) => values.delete(key),
+    setItem(key, value) {
+      if (values.has('catalog')) throw new DOMException('Full', 'QuotaExceededError');
+      values.set(key, value);
+    },
+  };
+  const snapshot = createSavedGameSnapshot({ ...snapshotOptions, game: makeGame(), now: 1_000 });
+  assert.equal(storeSavedGames([snapshot], storage, 'catalog').ok, true);
+  assert.equal(values.get('players'), 'unchanged');
+  assert.equal(values.has('catalog'), false);
+  assert.equal(loadSavedGames(storage)[0].id, snapshot.id);
+});
+
 test('storage round-trip rejects corrupt entries and delete removes only the chosen save', () => {
   const values = new Map();
   const storage = {

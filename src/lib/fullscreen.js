@@ -45,8 +45,9 @@ function updateStableViewport(width, height) {
   return stableViewport;
 }
 
-function writeStoredIntent(storage, enabled) {
+function writeStoredIntent(storageName, enabled) {
   try {
+    const storage = globalThis[storageName];
     if (enabled) {
       storage.setItem(gameFullscreenIntentKey, '1');
       return;
@@ -70,8 +71,8 @@ export function getGameFullscreenIntent() {
 }
 
 export function setGameFullscreenIntent(enabled) {
-  writeStoredIntent(sessionStorage, enabled);
-  writeStoredIntent(localStorage, enabled);
+  writeStoredIntent('sessionStorage', enabled);
+  writeStoredIntent('localStorage', enabled);
 }
 
 export async function lockPortraitOrientation() {

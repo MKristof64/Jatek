@@ -1041,6 +1041,22 @@ export const hardcoreCards = [
     "safe": true
   },
   {
+    "id": "hardcore-v1-never-131",
+    "mode": "hardcore",
+    "kind": "never",
+    "title": "Én még sosem...",
+    "text": "toltam haza bevásárlókocsiban egy haveromat",
+    "safe": true
+  },
+  {
+    "id": "hardcore-v1-never-132",
+    "mode": "hardcore",
+    "kind": "never",
+    "title": "Én még sosem...",
+    "text": "hánytam le valakit, aki épp a hajamat fogta",
+    "safe": true
+  },
+  {
     "id": "hardcore-v1-duel-001",
     "mode": "hardcore",
     "kind": "duel",

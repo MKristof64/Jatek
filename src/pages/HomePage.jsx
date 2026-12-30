@@ -34,6 +34,7 @@ export default function HomePage({
   appUpdate,
   onInstallUpdate,
   savedGamesCount,
+  saveFailed,
 }) {
   const updateBusy = appUpdate
     ? isNativeUpdateBusy(appUpdate.status)
@@ -82,6 +83,11 @@ export default function HomePage({
       {appUpdate?.status === 'error' ? (
         <p role="alert" className="app-update-notice shrink-0 rounded-xl bg-rose-950/80 px-3 py-2 text-sm text-white">
           {appUpdate.message}
+        </p>
+      ) : null}
+      {saveFailed ? (
+        <p role="alert" className="shrink-0 rounded-xl bg-rose-950/80 px-3 py-2 text-sm text-white">
+          A mentés sikertelen. Az utolsó változások az app bezárásakor elvesznek.
         </p>
       ) : null}
       <section className="home-screen home-screen--compact-top home-screen--motion flex min-h-0 flex-1 flex-col justify-between gap-4">

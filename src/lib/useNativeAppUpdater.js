@@ -79,26 +79,26 @@ export default function useNativeAppUpdater() {
     let progressHandle;
     let installStateHandle;
     let appStateHandle;
-    let resumeTimer = 0;
     let checkTimer = 0;
-    let checkSequence = 0;
+    let checking = false;
+    let nextCheckAt = 0;
 
     const checkForUpdate = async () => {
-      if (installInProgressRef.current) return;
-      const sequence = ++checkSequence;
+      if (disposed || checking || installInProgressRef.current) return;
+      checking = true;
 
       try {
         const installState = await NativeAppUpdater.getInstallState();
-        if (disposed || sequence !== checkSequence || installInProgressRef.current) return;
+        if (disposed || installInProgressRef.current) return;
         const activeState = applyNativeInstallState(stateRef.current, installState);
-        if (isNativeUpdateBusy(activeState.status)) {
-          setState(activeState);
-          return;
-        }
+        if (activeState !== stateRef.current) setState(activeState);
+        // Always reconcile the installer on resume, even when the release metadata is fresh.
+        if (isNativeUpdateBusy(activeState.status) || Date.now() < nextCheckAt) return;
         setState((current) => current.release ? current : { ...current, status: 'checking' });
         const appInfo = await CapacitorApp.getInfo();
         const release = await fetchLatestAppRelease(appInfo.version);
-        if (disposed || sequence !== checkSequence || installInProgressRef.current) return;
+        if (disposed || installInProgressRef.current) return;
+        nextCheckAt = Date.now() + 300000;
 
         setState((current) => isNativeUpdateBusy(current.status) ? current : (
           release
@@ -111,10 +111,17 @@ export default function useNativeAppUpdater() {
             : initialState
         ));
       } catch {
-        if (!disposed && sequence === checkSequence) {
+        if (!disposed) {
           setState((current) => current.release ? current : initialState);
         }
+      } finally {
+        checking = false;
       }
+    };
+
+    const scheduleCheck = () => {
+      window.clearTimeout(checkTimer);
+      checkTimer = window.setTimeout(() => void checkForUpdate(), 500);
     };
 
     void NativeAppUpdater.addListener('downloadProgress', (progress) => {
@@ -142,19 +149,19 @@ export default function useNativeAppUpdater() {
 
     void CapacitorApp.addListener('appStateChange', ({ isActive }) => {
       if (!isActive || disposed || installInProgressRef.current) return;
-      window.clearTimeout(resumeTimer);
-      resumeTimer = window.setTimeout(() => void checkForUpdate(), 500);
+      scheduleCheck();
     }).then((handle) => {
       if (disposed) void handle.remove();
       else appStateHandle = handle;
     });
 
-    checkTimer = window.setTimeout(() => void checkForUpdate(), 700);
+    window.addEventListener('online', scheduleCheck);
+    scheduleCheck();
 
     return () => {
       disposed = true;
       window.clearTimeout(checkTimer);
-      window.clearTimeout(resumeTimer);
+      window.removeEventListener('online', scheduleCheck);
       void progressHandle?.remove();
       void installStateHandle?.remove();
       void appStateHandle?.remove();

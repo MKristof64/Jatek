@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import worker from '../cloudflare/feedback-worker/src/index.js';
 import { boldCards } from '../cloudflare/feedback-worker/src/bold-cards.js';
 import { hardcoreCards as workerHardcoreCards } from '../cloudflare/feedback-worker/src/hardcore-cards.js';
 import { boldSpicyCards } from '../src/data/boldSpicyCards.js';
 import { hardcoreCards } from '../src/data/hardcoreCards.js';
+import { normalizeCatalog } from '../src/lib/feedback.js';
 
 const addedCards = [
   ['bold-pikans-v2-never-279', 'bold'],
@@ -24,6 +26,10 @@ const addedCards = [
   ['bold-pikans-v2-never-294', 'bold'],
   ['bold-pikans-v2-never-295', 'bold'],
   ['bold-pikans-v2-never-296', 'bold'],
+  ['bold-pikans-v2-never-297', 'bold'],
+  ['bold-pikans-v2-never-298', 'bold'],
+  ['bold-pikans-v2-never-299', 'bold'],
+  ['bold-pikans-v2-never-300', 'bold'],
   ['hardcore-v1-never-115', 'hardcore'],
   ['hardcore-v1-never-116', 'hardcore'],
   ['hardcore-v1-never-117', 'hardcore'],
@@ -40,7 +46,41 @@ const addedCards = [
   ['hardcore-v1-never-128', 'hardcore'],
   ['hardcore-v1-never-129', 'hardcore'],
   ['hardcore-v1-never-130', 'hardcore'],
+  ['hardcore-v1-never-131', 'hardcore'],
+  ['hardcore-v1-never-132', 'hardcore'],
 ];
+
+test('Capacitor can read the card catalog, but gets no admin CORS access', async () => {
+  const origin = 'https://localhost';
+  const get = (path, method = 'GET', requestedMethod = 'GET') => worker.fetch(
+    new Request('https://example.test' + path, {
+      method,
+      headers: { Origin: origin, 'Access-Control-Request-Method': requestedMethod },
+    }),
+    { DB: { prepare: () => ({ all: async () => ({ results: [] }) }) } },
+  );
+  const response = await get('/api/cards?mode=all');
+  assert.equal(response.headers.get('Access-Control-Allow-Origin'), origin);
+  const { cards } = await response.json();
+  assert.equal(normalizeCatalog(cards).length, cards.length);
+  for (const [id] of addedCards) {
+    assert.equal(cards.filter((card) => card.id === id).length, 1);
+  }
+  assert.equal((await get('/api/cards', 'OPTIONS')).status, 204);
+  assert.equal((await get('/api/cards', 'OPTIONS', 'POST')).status, 403);
+  assert.equal((await get('/api/stats', 'OPTIONS')).status, 403);
+});
+
+test('only a complete, valid catalog can replace the offline decks', () => {
+  const pair = [boldCards[0], workerHardcoreCards[0]];
+  const valid = normalizeCatalog(pair);
+  assert.equal(valid.length, 2);
+  assert.deepEqual(normalizeCatalog(JSON.parse(JSON.stringify(valid))), valid);
+  for (const bad of [null, {}, [], [pair[0]], [...pair, pair[0]], [...pair, null],
+    [...pair, { ...pair[0], id: 'bad', text: '' }]]) {
+    assert.deepEqual(normalizeCatalog(bad), []);
+  }
+});
 
 const normalizedCard = (card) => ({
   id: card.id,
@@ -73,7 +113,7 @@ test('the new bold and hardcore cards are identical in the game and controller s
     [...boldCards, ...workerHardcoreCards].map((card) => [card.id, card]),
   );
 
-  assert.equal(addedCards.length, 34);
+  assert.equal(addedCards.length, 40);
 
   addedCards.forEach(([id, mode]) => {
     const gameCard = gameCards.get(id);

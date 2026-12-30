@@ -2,11 +2,31 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   compareAppVersions,
+  fetchLatestAppRelease,
   parseLatestAppRelease,
   releaseApkName,
 } from '../src/lib/appRelease.js';
 
 const validDigest = `sha256:${'a'.repeat(64)}`;
+
+test('release lookup times out, rejects HTTP errors and allows a clean retry', async () => {
+  await assert.rejects(fetchLatestAppRelease('1.1.2', {
+    timeout: 10,
+    fetchImpl: (_, { signal }) => new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason));
+    }),
+  }), { name: 'AbortError' });
+  await assert.rejects(fetchLatestAppRelease('1.1.2', {
+    fetchImpl: async () => new Response(null, { status: 503 }),
+  }), /503/);
+  const release = await fetchLatestAppRelease('1.1.2', {
+    fetchImpl: async (_, options) => {
+      assert.equal(options.redirect, 'error');
+      return Response.json(releasePayload());
+    },
+  });
+  assert.equal(release.version, '1.2.0');
+});
 
 function releasePayload(overrides = {}) {
   return {
@@ -48,6 +68,11 @@ test('latest release parser returns only a newer verified GitHub APK', () => {
 });
 
 test('latest release parser rejects an unverified or foreign APK', () => {
+  const mismatched = releasePayload();
+  mismatched.assets[0].browser_download_url =
+    'https://github.com/MKristof64/Jatek/releases/download/v1.1.9/Az-ivos-jatek.apk';
+  assert.throws(() => parseLatestAppRelease(mismatched, '1.1.2'));
+  assert.throws(() => parseLatestAppRelease(releasePayload({ tag_name: 'v1.3.0' }), '1.1.2'));
   assert.throws(() =>
     parseLatestAppRelease(
       releasePayload({

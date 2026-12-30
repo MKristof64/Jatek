@@ -4,7 +4,6 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import android.content.pm.PackageInstaller;
-import java.lang.reflect.Method;
 import java.net.URL;
 import org.junit.Test;
 
@@ -29,10 +28,10 @@ public class AppUpdaterSecurityTest {
 
     @Test
     public void onlyVersionedOwnRepositoryApksAreAccepted() throws Exception {
-        AppUpdaterPlugin updater = new AppUpdaterPlugin();
-        Method check = AppUpdaterPlugin.class.getDeclaredMethod("isTrustedInitialUrl", String.class);
-        check.setAccessible(true);
-        assertTrue((Boolean) check.invoke(updater, "https://github.com/MKristof64/Jatek/releases/download/v1.2.9/Az-ivos-jatek.apk"));
+        String apk = "https://github.com/MKristof64/Jatek/releases/download/v1.2.9/Az-ivos-jatek.apk";
+        assertTrue(AppUpdaterPlugin.isTrustedInitialUrl(apk, "1.2.9"));
+        assertFalse(AppUpdaterPlugin.isTrustedInitialUrl(apk, "1.3.3"));
+        assertFalse(AppUpdaterPlugin.isTrustedInitialUrl(null, "1.2.9"));
         for (String url : new String[] {
             "http://github.com/MKristof64/Jatek/releases/download/v1.2.9/Az-ivos-jatek.apk",
             "https://evil.example/MKristof64/Jatek/releases/download/v1.2.9/Az-ivos-jatek.apk",
@@ -41,12 +40,16 @@ public class AppUpdaterSecurityTest {
             "https://token@github.com/MKristof64/Jatek/releases/download/v1.2.9/Az-ivos-jatek.apk",
             "https://github.com/MKristof64/Jatek/releases/download/v1.2.9/Az-ivos-jatek.apk?url=other",
             "https://github.com/MKristof64/Jatek/releases/download/v1.2.9/Az-ivos-jatek.apk#other",
-        }) assertFalse(url, (Boolean) check.invoke(updater, url));
+        }) assertFalse(url, AppUpdaterPlugin.isTrustedInitialUrl(url, "1.2.9"));
 
-        Method redirect = AppUpdaterPlugin.class.getDeclaredMethod("isTrustedRedirectUrl", URL.class);
-        redirect.setAccessible(true);
-        assertTrue((Boolean) redirect.invoke(updater, new URL("https://release-assets.githubusercontent.com/asset")));
-        assertFalse((Boolean) redirect.invoke(updater, new URL("https://githubusercontent.com.evil.example/asset")));
-        assertFalse((Boolean) redirect.invoke(updater, new URL("http://release-assets.githubusercontent.com/asset")));
+        assertTrue(AppUpdaterPlugin.isTrustedRedirectUrl(new URL("https://release-assets.githubusercontent.com/asset?token=example")));
+        assertFalse(AppUpdaterPlugin.isTrustedRedirectUrl(null));
+        for (String url : new String[] {
+            "https://githubusercontent.com.evil.example/asset",
+            "https://raw.githubusercontent.com/asset",
+            "https://release-assets.githubusercontent.com:8443/asset",
+            "https://user@release-assets.githubusercontent.com/asset",
+            "http://release-assets.githubusercontent.com/asset",
+        }) assertFalse(url, AppUpdaterPlugin.isTrustedRedirectUrl(new URL(url)));
     }
 }
